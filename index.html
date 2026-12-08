@@ -1,0 +1,1069 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>TV Guide</title>
+<style>
+:root{
+  --bg:#0f1013; --panel:#181a1f; --block:#22252c; --block-hi:#2c3039; --line:#30343d;
+  --text:#eef0f4; --muted:#9ca3b0; --faint:#6f7683;
+  --now:#ff4d57; --live:#58a6ff; --hit:#ffc857;
+  --side:228px; --row:64px; --head:42px;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;
+  padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+[hidden]{display:none!important}
+button,input{font:inherit;color:inherit}
+button{background:var(--block);border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+button:hover{background:var(--block-hi)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--live);outline-offset:-2px}
+input[type=search],input[type=url]{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 10px;min-width:0}
+
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;background:var(--panel)}
+h1{font-size:17px;margin:0 4px 0 0;letter-spacing:-.01em}
+#status{color:var(--muted);font-size:12px;margin-right:auto;min-width:0}
+#search{width:260px}
+.seg{display:flex}
+.seg button{border-radius:0;margin-left:-1px}
+.seg button:first-child{border-radius:6px 0 0 6px;margin-left:0}
+.seg button:last-child{border-radius:0 6px 6px 0}
+.seg button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text)}
+#nowBtn{background:var(--now);border-color:var(--now);color:#16090a;font-weight:700;padding-inline:18px}
+#progress{height:2px;background:var(--panel);overflow:hidden}
+#progress i{display:block;height:100%;width:0;background:var(--live)}
+#progress.busy i{width:30%;animation:slide 1.1s linear infinite}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
+
+nav{display:flex;gap:2px;overflow-x:auto;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;scrollbar-width:none}
+nav button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--muted);padding:6px 14px 8px}
+nav button[aria-current=true]{color:var(--text);border-bottom-color:var(--text);font-weight:600}
+.note{padding:7px 12px;background:#2a2416;border-bottom:1px solid #4d4224;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:13px}
+.note button{padding:3px 9px;font-size:12px}
+#results{background:var(--panel);border-color:var(--line)}
+
+main{position:relative;flex:1;min-height:0}
+#grid{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain}
+#canvas{position:relative;min-width:100%}
+#head{position:sticky;top:0;z-index:30;height:var(--head);display:flex;background:var(--panel);border-bottom:1px solid var(--line)}
+#corner{position:sticky;left:0;z-index:2;flex:none;width:var(--side);background:var(--panel);border-right:1px solid var(--line);
+  display:flex;flex-direction:column;justify-content:center;padding:0 10px;font-size:12px;color:var(--muted);overflow:hidden;white-space:nowrap}
+#corner b{color:var(--text);font-size:13px}
+#ticks{position:relative;flex:1;overflow:hidden;overflow:clip}
+.tick{position:absolute;top:0;bottom:0;border-left:1px solid var(--line);padding:3px 0 0 6px;font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tick.hour{border-left-color:#5a606d;color:var(--text);font-size:13px;font-weight:700}
+#nowBadge{position:absolute;bottom:2px;z-index:1;transform:translateX(-14px);background:var(--now);color:#16090a;font-size:11px;font-weight:800;border-radius:3px;padding:1px 5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#body{position:relative}
+#nowLine{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--now);z-index:10;pointer-events:none}
+
+.row{position:absolute;left:0;width:100%;height:var(--row);display:flex}
+.chan{position:sticky;left:0;z-index:20;flex:none;width:var(--side);height:var(--row);display:flex;align-items:center;gap:6px;padding:0 8px 0 2px;
+  background:var(--panel);border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.pinbtn{background:none;border:0;padding:4px;color:var(--faint);font-size:15px;line-height:1}
+.pinbtn:hover{background:none;color:var(--text)}
+.pinbtn[aria-pressed=true]{color:var(--hit)}
+.num{flex:none;width:24px;text-align:right;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+.logo{flex:none;width:54px;height:40px;border-radius:5px;background:#2e323c;display:flex;align-items:center;justify-content:center;overflow:hidden;font-weight:700;font-size:13px;color:var(--muted)}
+.logo img{max-width:48px;max-height:34px;object-fit:contain}
+.cname{font-weight:600;font-size:13px;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.track{position:relative;flex:1;border-bottom:1px solid var(--line)}
+.prog,.gap{position:absolute;top:3px;bottom:4px;border-radius:5px;overflow:hidden;overflow:clip}
+.prog{background:var(--block);border:1px solid var(--line);cursor:pointer}
+.prog:hover{background:var(--block-hi)}
+.prog.past{background:#191b20;color:var(--muted)}
+.prog.on{background:#242b38;border-color:var(--live)}
+.prog.dim{opacity:.3}
+.prog.hit{border-color:var(--hit);box-shadow:inset 0 0 0 1px var(--hit)}
+.gap{border:1px dashed var(--line);color:var(--faint);font-size:12px}
+.in{position:sticky;z-index:11;left:var(--side);width:max-content;max-width:100%;padding:8px 8px 0}
+.gap .in{padding-top:18px}
+.t,.m{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t{font-weight:600}
+.m{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.tiny .in{padding-inline:3px}
+.tiny .m{display:none}
+.micro .in{display:none}
+
+#cover{position:absolute;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
+#cover.soft{top:var(--head);background:rgba(15,16,19,.94)}
+.card{max-width:520px;width:100%;margin:auto}
+.card h2{font-size:19px;margin:0 0 8px}
+.card p{color:var(--muted);margin:0 0 14px}
+.card ul{color:var(--muted);padding-left:18px;font-size:13px;overflow-wrap:anywhere}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+a{color:var(--live)}
+
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:0;width:min(560px,calc(100vw - 24px));max-height:min(85vh,85dvh);overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.65)}
+.dwrap{padding:18px}
+.dhead{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.dhead h2{margin:0;font-size:21px;line-height:1.25}
+.close{flex:none;font-size:20px;line-height:1;padding:4px 10px}
+.art{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--block)}
+.when{color:var(--muted);margin:6px 0 12px}
+.bar{height:4px;background:var(--line);border-radius:2px;margin:0 0 12px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--live)}
+.desc{white-space:pre-line;margin:0 0 14px;max-width:70ch}
+dl{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin:0}
+dt{color:var(--muted)} dd{margin:0}
+.field{display:block;margin:14px 0 6px;font-weight:600}
+dialog input[type=url]{width:100%}
+.hint{color:var(--muted);font-size:13px;margin:6px 0 14px;overflow-wrap:anywhere}
+body.drag main{outline:3px dashed var(--live);outline-offset:-6px}
+
+@media (max-width:1100px){ :root{--side:204px} }
+@media (max-width:700px){
+  :root{--side:96px;--row:66px}
+  header{padding:8px;gap:6px}
+  h1{display:none}
+  #status{order:1;flex:1 1 0;font-size:11px}
+  #search{order:2;width:100%;font-size:16px}
+  header button{padding:6px 10px}
+  .seg{order:3;margin-right:auto}
+  #nowBtn,#refreshBtn,#dataBtn{order:3}
+  .chan{flex-direction:column;justify-content:center;gap:2px;padding:2px 4px;position:sticky}
+  .pinbtn{position:absolute;top:0;left:0;font-size:13px;padding:3px}
+  .num{position:absolute;top:3px;right:4px;width:auto;font-size:10px}
+  .logo{width:48px;height:32px}
+  .logo img{max-width:44px;max-height:28px}
+  .cname{font-size:10px;font-weight:500;text-align:center;-webkit-line-clamp:2;max-width:100%}
+  #corner{padding:0 6px;font-size:10px}
+  dialog{width:100vw;max-width:100vw;margin:auto 0 0;border-radius:12px 12px 0 0;border-width:1px 0 0}
+}
+@media (prefers-reduced-motion:reduce){ #progress.busy i{animation:none;width:100%} }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>TV Guide</h1>
+  <div id="status" role="status" aria-live="polite">Starting…</div>
+  <input id="search" type="search" placeholder="Search programmes or channels" aria-label="Search programmes or channels" autocomplete="off">
+  <div class="seg" role="group" aria-label="Channel type">
+    <button data-type="tv" aria-pressed="true">TV</button>
+    <button data-type="radio" aria-pressed="false">Radio</button>
+  </div>
+  <button id="nowBtn">Now</button>
+  <button id="refreshBtn" title="Download the latest listings">Refresh</button>
+  <button id="dataBtn" title="Upload a file or set a proxy">Data</button>
+</header>
+<div id="progress" aria-hidden="true"><i></i></div>
+<nav id="dates" aria-label="Date"></nav>
+<div id="notice" class="note" hidden></div>
+<div id="results" class="note" hidden></div>
+
+<main>
+  <div id="grid">
+    <div id="canvas">
+      <div id="head">
+        <div id="corner"></div>
+        <div id="ticks"></div>
+      </div>
+      <div id="body"><div id="nowLine" hidden></div></div>
+    </div>
+  </div>
+  <div id="cover"></div>
+</main>
+
+<dialog id="detail" aria-labelledby="dTitle"></dialog>
+
+<dialog id="settings" aria-labelledby="sTitle">
+  <div class="dwrap">
+    <div class="dhead"><h2 id="sTitle">Listings data</h2><button class="close" data-close aria-label="Close">×</button></div>
+    <p class="hint" id="sInfo"></p>
+    <span class="field">Load a saved XMLTV file</span>
+    <button id="uploadBtn">Choose XML file</button>
+    <p class="hint">You can also drag the file onto the guide. <a id="rawLink" target="_blank" rel="noopener">Open the feed</a> and save it if downloads fail here.</p>
+    <label class="field" for="proxy">CORS proxy (optional)</label>
+    <input id="proxy" type="url" placeholder="https://your-proxy.example/?url={url}">
+    <p class="hint">Used only if the direct download fails. <code>{url}</code> is replaced with the encoded feed address; without it, the address is added to the end.</p>
+    <div class="actions"><button id="saveProxy">Save and reload listings</button></div>
+  </div>
+</dialog>
+<input id="file" type="file" accept=".xml,.xmltv,text/xml,application/xml" hidden>
+
+<script>
+'use strict';
+
+/* ---------- configuration ---------- */
+const FEED_URL = 'https://raw.githubusercontent.com/dp247/Freeview-EPG/master/epg.xml';
+const API_URL  = 'https://api.github.com/repos/dp247/Freeview-EPG/contents/epg.xml';
+const MIN = 60000, HOUR = 60 * MIN;
+const LEAD = 5 * MIN;          // time shown to the left of NOW
+const AHEAD = 12 * HOUR;       // length of the "today" view
+const REANCHOR = 15 * MIN;     // today's view rolls forward in steps of this
+const CHUNK = 2 * HOUR;        // horizontal rendering step
+const STALL_MS = 25000;        // give up if a download sends nothing for this long
+const MAX_CHANNELS = 50;
+
+/* Channel order: Freeview numbers for England (London region), as listed in December 2026.
+   The feed carries no channel numbers, so this table maps a number to the feed's channel ID.
+   Names, logos and listings still come from the feed. "a|b" means use a, or b if a is missing.
+   Shopping, quiz and local channels are left out; main children's and news channels are kept.
+   Edit these lines to change the line-up or region. */
+const LINEUP = {
+  tv: `1:BBCOneLondonHD.uk 2:BBCTwoHD.uk 3:ITV1London.uk 4:Channel4London.uk 5:5.uk 6:ITV2.uk 9:BBCFourHD.uk
+       10:ITV3.uk 11:SkyMix.uk 12:TLC.uk 13:E4.uk|E4HD.uk 14:Film4.uk|Film4HD.uk 15:Channel4Plus1London.uk 17:QuestHD.uk
+       18:More4.uk|More4HD.uk 19:UAndDave.uk 20:UAndDrama.uk 21:5USA.uk 23:BBCThreeHD.uk 25:UAndW.uk 26:ITV4.uk
+       27:UAndYesterday.uk 29:ITV2Plus1.uk 30:E4Plus1.uk 31:E4Extra.uk 32:5Star.uk 33:5Action.uk 34:GreatTV.uk
+       35:ITV1Plus1London.uk 36:SkyArts.uk 38:5Plus1.uk 39:DMAX.uk 40:QuestRed.uk 41:Legend.uk 42:GreatAction.uk
+       43:FoodNetwork.uk 44:Really.uk 46:5Select.uk 47:Film4Plus1.uk 48:Challenge.uk 49:4seven.uk 50:GreatMystery.uk
+       201:CBBC.uk 202:CBeebies.uk 231:BBCNews.uk 232:BBCParliament.uk 233:SkyNews.uk 236:GBNews.uk`,
+  radio: `700:BBCR1.uk 701:BBCR1X.uk 702:BBCR2.uk 703:BBCR3.uk 704:BBCR4FM.uk 705:BBCR5L.uk 706:BBCR5SX.uk
+       707:BBCR6M.uk 708:BBCR4EX.uk 709:BBCRAsianNetwork.uk 710:BBCWorldService.uk 713:BBCRadioLondon.uk
+       718:SmoothRadio.uk 723:TalkSport.uk 724:CapitalRadio.uk 725:PremierRadio.uk 728:HeartRadio.uk
+       730:RNIBConnectRadio.uk 731:ClassicFM.uk 732:LBCRadio.uk`
+};
+
+/* ---------- state ---------- */
+const S = {
+  data: null, source: '', loadedAt: 0,
+  day: dayStart(Date.now()), today: dayStart(Date.now()), anchor: Date.now(),
+  start: 0, end: 0, ppm: 6, rowH: 64, side: 208,
+  type: 'tv', q: '', visible: [], matches: [], matchIdx: -1,
+  rows: new Map(), pins: new Set(readStore('epg.pins', []))
+};
+let loadSeq = 0, loadAbort = null, blockedByViewer = false;
+// Fires when the app or page showing this file forbids outside requests (for example a file preview).
+document.addEventListener('securitypolicyviolation', e => { if (e.effectiveDirective === 'connect-src') blockedByViewer = true; });
+
+const $ = id => document.getElementById(id);
+const grid = $('grid'), canvas = $('canvas'), bodyEl = $('body'), ticksEl = $('ticks'), nowLine = $('nowLine');
+
+/* ---------- small helpers ---------- */
+function readStore(key, fallback){ try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; } }
+function writeStore(key, value){ try { localStorage.setItem(key, JSON.stringify(value)); } catch {} }
+function dayStart(t){ const d = new Date(t); d.setHours(0,0,0,0); return d.getTime(); }
+function addDays(t, n){ const d = new Date(t); d.setDate(d.getDate() + n); d.setHours(0,0,0,0); return d.getTime(); }
+const fmtTime = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+const fmtDay  = new Intl.DateTimeFormat('en-GB', {weekday:'short', day:'numeric', month:'short'});
+const fmtLong = new Intl.DateTimeFormat('en-GB', {weekday:'long', day:'numeric', month:'long'});
+const hm = t => fmtTime.format(t);
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const tick = () => new Promise(r => setTimeout(r, 0));
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function button(text, onClick){ const b = el('button', null, text); b.type = 'button'; b.onclick = onClick; return b; }
+function safeUrl(u){ return /^https?:\/\//i.test(u || '') ? u : ''; }
+const plural = (n, word) => `${n.toLocaleString('en-GB')} ${word}${n === 1 ? '' : 's'}`;
+
+/* ---------- XMLTV parsing ---------- */
+
+// "20261208213000 +0100" -> epoch ms. A missing offset means UTC, as the XMLTV DTD specifies.
+function parseTime(str){
+  const m = /^\s*(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*(Z|UTC|GMT|BST|[+-]\d{2}:?\d{2})?\s*$/i.exec(str || '');
+  if (!m) return NaN;
+  const [y, mo, d, h, mi, s] = [1,2,3,4,5,6].map(i => Number(m[i] || 0));
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 60) return NaN;
+  const t = Date.UTC(y, mo - 1, d, h, mi, s);
+  if (new Date(Date.UTC(y, mo - 1, d)).getUTCDate() !== d) return NaN;
+  const z = (m[7] || '').toUpperCase();
+  let offset = 0;
+  if (z === 'BST') offset = 60;
+  else if (z[0] === '+' || z[0] === '-') {
+    const n = z.slice(1).replace(':', '');
+    offset = (z[0] === '-' ? -1 : 1) * (Number(n.slice(0,2)) * 60 + Number(n.slice(2)));
+  }
+  return t - offset * MIN;
+}
+
+// xmltv_ns is "season . episode . part", each zero-based with an optional "/total".
+function formatXmltvNs(value){
+  const [season, episode, part] = String(value).split('.').map(p => {
+    const m = /^\s*(\d+)?\s*(?:\/\s*(\d+))?\s*$/.exec(p || '');
+    return m ? { n: m[1] === undefined ? null : Number(m[1]) + 1, of: m[2] ? Number(m[2]) : null } : { n: null, of: null };
+  });
+  const out = [];
+  if (season && season.n !== null) out.push(`Series ${season.n}`);
+  if (episode && episode.n !== null) out.push(`Episode ${episode.n}${episode.of ? ` of ${episode.of}` : ''}`);
+  if (part && part.n !== null && part.of > 1) out.push(`Part ${part.n} of ${part.of}`);
+  return out.join(', ');
+}
+
+// Yields each <name> element as its own string so the file can be parsed in batches.
+function* elementsOf(text, name, stats){
+  const open = new RegExp(`<${name}(?=[\\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>`, 'g');
+  const close = `</${name}>`, reopen = new RegExp(`<${name}[\\s>]`);
+  let m;
+  while ((m = open.exec(text))) {
+    if (m[0].endsWith('/>')) { yield { xml: m[0], at: open.lastIndex }; continue; }
+    const end = text.indexOf(close, open.lastIndex);
+    if (end < 0) { stats.skipped++; return; }
+    const xml = text.slice(m.index, end + close.length);
+    if (reopen.test(xml.slice(m[0].length))) { stats.skipped++; continue; } // unclosed element
+    open.lastIndex = end + close.length;
+    yield { xml, at: open.lastIndex };
+  }
+}
+
+function parseBatch(chunks, stats){
+  const parser = new DOMParser();
+  const run = xml => {
+    const doc = parser.parseFromString(`<tv>${xml}</tv>`, 'application/xml');
+    return doc.getElementsByTagName('parsererror').length ? null : Array.from(doc.documentElement.children);
+  };
+  const all = run(chunks.join(''));
+  if (all) return all;
+  // Something in this batch is malformed: parse one at a time, repairing stray "&" and control characters.
+  const out = [];
+  for (const c of chunks) {
+    const els = run(c) || run(c.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+                              .replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi, '&amp;'));
+    if (els) out.push(...els); else stats.skipped++;
+  }
+  return out;
+}
+
+function pickText(nodes){
+  if (!nodes.length) return '';
+  const best = nodes.find(n => /^en/i.test(n.getAttribute('lang') || '')) || nodes[0];
+  return best.textContent.trim();
+}
+
+function readProgramme(node){
+  const kids = {};
+  for (const k of node.children) (kids[k.tagName] || (kids[k.tagName] = [])).push(k);
+  const get = n => kids[n] || [];
+  const p = {
+    s: parseTime(node.getAttribute('start')),
+    e: parseTime(node.getAttribute('stop')),
+    title: pickText(get('title')) || 'Untitled programme'
+  };
+  const sub = pickText(get('sub-title')); if (sub) p.sub = sub;
+  const desc = pickText(get('desc')); if (desc) p.desc = desc;
+  const cats = [...new Set(get('category').map(c => c.textContent.trim()).filter(Boolean))];
+  if (cats.length) p.cat = cats.join(', ');
+  const eps = get('episode-num');
+  if (eps.length) {
+    const on = eps.find(e => e.getAttribute('system') === 'onscreen');
+    const ns = eps.find(e => e.getAttribute('system') === 'xmltv_ns');
+    const ep = (on && on.textContent.trim()) || (ns && formatXmltvNs(ns.textContent)) || '';
+    if (ep) p.ep = ep;
+  }
+  const ratings = get('rating').map(r => {
+    const v = r.getElementsByTagName('value')[0];
+    const val = v ? v.textContent.trim() : '';
+    return val && r.getAttribute('system') ? `${val} (${r.getAttribute('system')})` : val;
+  }).filter(Boolean);
+  if (ratings.length) p.rating = ratings.join(', ');
+  const stars = get('star-rating')[0];
+  if (stars && stars.textContent.trim()) p.stars = stars.textContent.trim();
+  const year = /^\s*(\d{4})/.exec(pickText(get('date'))); if (year) p.year = year[1];
+  const icon = get('icon')[0];
+  if (icon && safeUrl(icon.getAttribute('src'))) p.art = icon.getAttribute('src');
+  if (get('premiere').length) p.premiere = true;
+  return p;
+}
+
+function makeChannel(id, name, icon){
+  return {
+    id, name, icon, progs: [], nname: norm(name),
+    radio: /\/radio\//i.test(icon) || /\bradio\b|\bfm\b/i.test(name) || /radio/i.test(id)
+  };
+}
+
+async function parseXMLTV(text, onProgress = () => {}){
+  if (!/<tv[\s/>]/.test(text.slice(0, 100000))) {
+    throw new Error(/<html[\s>]/i.test(text.slice(0, 2000))
+      ? 'The server returned a web page, not an XMLTV file.'
+      : 'This is not an XMLTV file: it has no <tv> element.');
+  }
+  if (text.includes('<!--')) text = text.replace(/<!--[\s\S]*?-->/g, '');
+  const stats = { skipped: 0, truncated: !/<\/tv\s*>\s*$/.test(text.slice(-2000)) };
+  const channels = new Map();
+
+  for (const node of parseBatch(Array.from(elementsOf(text, 'channel', stats), x => x.xml), stats)) {
+    const id = node.getAttribute('id');
+    if (!id || channels.has(id)) continue;
+    const icon = node.getElementsByTagName('icon')[0];
+    channels.set(id, makeChannel(id, pickText(Array.from(node.getElementsByTagName('display-name'))) || id,
+                                 safeUrl(icon && icon.getAttribute('src'))));
+  }
+
+  let batch = [], at = 0, count = 0;
+  const flush = async () => {
+    for (const node of parseBatch(batch, stats)) {
+      const id = node.getAttribute('channel');
+      const p = readProgramme(node);
+      if (!id || !Number.isFinite(p.s)) { stats.skipped++; continue; }
+      if (!channels.has(id)) channels.set(id, makeChannel(id, id, ''));
+      channels.get(id).progs.push(p);
+    }
+    batch = [];
+    onProgress(at / text.length);
+    await tick();
+  };
+  for (const item of elementsOf(text, 'programme', stats)) {
+    batch.push(item.xml); at = item.at;
+    if (batch.length === 2000) await flush();
+  }
+  if (batch.length) await flush();
+
+  let first = Infinity, last = -Infinity;
+  for (const ch of channels.values()) {
+    ch.progs = tidySchedule(ch.progs);
+    count += ch.progs.length;
+    if (ch.progs.length) {
+      first = Math.min(first, ch.progs[0].s);
+      last = Math.max(last, ch.progs[ch.progs.length - 1].e);
+    }
+  }
+  if (!channels.size || !count) throw new Error('The file contains no readable channels and programmes.');
+  return { channels: [...channels.values()], count, first, last, ...stats };
+}
+
+// Sort, drop duplicate start times, and repair missing, reversed or overlapping stop times.
+function tidySchedule(list){
+  list.sort((a, b) => a.s - b.s);
+  const out = list.filter((p, i) => i === 0 || p.s !== list[i - 1].s);
+  out.forEach((p, i) => {
+    const next = out[i + 1];
+    if (!(p.e > p.s) || p.e - p.s > 24 * HOUR) {
+      p.e = next && next.s - p.s <= 6 * HOUR ? next.s : p.s + 30 * MIN;
+      p.guessed = true;
+    }
+    p.end = p.e;                                  // time shown to the viewer
+    if (next && p.e > next.s) p.e = next.s;       // time used for layout
+  });
+  return out;
+}
+
+/* Pick and order at most 50 TV and 50 radio channels. A file that uses different channel IDs
+   (for example your own upload) falls back to its first 50 channels in file order. */
+function buildLineup(channels){
+  const byId = new Map(channels.map(c => [c.id, c]));
+  const build = type => {
+    const out = [];
+    for (const entry of LINEUP[type].trim().split(/\s+/)) {
+      const [num, ids] = entry.split(':');
+      const found = ids.split('|').map(id => byId.get(id)).filter(Boolean);
+      const ch = found.find(c => c.progs.length) || found[0];
+      if (ch) { ch.num = Number(num); out.push(ch); }
+    }
+    if (out.length >= 5) return out.slice(0, MAX_CHANNELS);
+    return channels.filter(c => c.radio === (type === 'radio')).slice(0, MAX_CHANNELS);
+  };
+  return { tv: build('tv'), radio: build('radio') };
+}
+
+/* ---------- loading ---------- */
+function proxyUrl(template){
+  const enc = encodeURIComponent(FEED_URL);
+  return template.includes('{url}') ? template.replace('{url}', enc) : template + enc;
+}
+
+function decode(bytes){
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
+  const m = /encoding=["']([\w-]+)["']/i.exec(head);
+  try { return new TextDecoder(m ? m[1] : 'utf-8').decode(bytes); }
+  catch { return new TextDecoder('utf-8').decode(bytes); }
+}
+
+async function download(url, headers, signal, onBytes){
+  const ctl = new AbortController();
+  const stop = () => ctl.abort();
+  signal.addEventListener('abort', stop);
+  let timer, stalled = false;
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; ctl.abort(); }, STALL_MS); };
+  try {
+    arm();
+    const res = await fetch(url, { signal: ctl.signal, cache: 'no-store', headers });
+    if (!res.ok) throw new Error(`the server answered HTTP ${res.status}`);
+    if (!res.body || !res.body.getReader) return decode(new Uint8Array(await res.arrayBuffer()));
+    const reader = res.body.getReader(), parts = [];
+    let size = 0;
+    for (;;) {
+      arm();
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); size += value.length; onBytes(size);
+    }
+    const all = new Uint8Array(size);
+    let off = 0;
+    for (const p of parts) { all.set(p, off); off += p.length; }
+    writeStore('epg.size', size);
+    return decode(all);
+  } catch (err) {
+    if (stalled) throw new Error(`no response for ${STALL_MS / 1000} seconds`);
+    if (err instanceof TypeError) throw new Error('the request was blocked (network, CORS or browser extension)');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+function setProgress(fraction, message){
+  const bar = $('progress'), i = bar.firstElementChild;
+  bar.classList.toggle('busy', fraction === null);
+  i.style.width = fraction === null || fraction === undefined ? '' : `${Math.round(fraction * 100)}%`;
+  if (fraction === undefined) i.style.width = '0';
+  if (message) {
+    $('status').textContent = message;
+    const live = $('loadMsg'); if (live) live.textContent = message;
+  }
+}
+
+function beginLoad(){
+  if (loadAbort) loadAbort.abort();
+  loadAbort = new AbortController();
+  $('refreshBtn').disabled = true;
+  $('notice').hidden = true;
+  if (!S.data) showCover('loading');
+  return { seq: ++loadSeq, signal: loadAbort.signal };
+}
+
+async function loadFromNetwork(){
+  const { seq, signal } = beginLoad();
+  const proxy = String(readStore('epg.proxy', '') || '').trim();
+  const sources = [{ name: 'GitHub', url: FEED_URL }];
+  if (proxy) sources.push({ name: 'your proxy', url: proxyUrl(proxy) });
+  sources.push({ name: 'GitHub API', url: API_URL, headers: { Accept: 'application/vnd.github.raw+json' } });
+
+  const errors = [];
+  for (const src of sources) {
+    try {
+      setProgress(null, `Downloading listings from ${src.name}…`);
+      const expected = readStore('epg.size', 0);
+      let shown = 0;
+      const text = await download(src.url, src.headers, signal, size => {
+        if (seq !== loadSeq || size - shown < 400000) return;
+        shown = size;
+        setProgress(expected ? Math.min(.99, size / expected) : null, `Downloading from ${src.name}: ${(size / 1048576).toFixed(1)} MB`);
+      });
+      if (seq !== loadSeq) return;
+      await useText(text, src.name, seq);
+      return;
+    } catch (err) {
+      if (seq !== loadSeq) return;
+      errors.push(`${src.name}: ${err.message}`);
+    }
+  }
+  await tick();   // let any security-policy event arrive first
+  loadFailed(errors, seq);
+}
+
+async function loadFromFile(file){
+  if (!file) return;
+  const { seq } = beginLoad();
+  $('settings').close();
+  try {
+    setProgress(null, `Reading ${file.name}…`);
+    const buf = await file.arrayBuffer();
+    if (seq !== loadSeq) return;
+    await useText(decode(new Uint8Array(buf)), file.name, seq);
+  } catch (err) {
+    if (seq === loadSeq) loadFailed([`${file.name}: ${err.message}`], seq);
+  }
+}
+
+async function useText(text, source, seq){
+  setProgress(0, 'Reading programme data…');
+  await tick();
+  const data = await parseXMLTV(text, f => { if (seq === loadSeq) setProgress(f, `Reading programme data: ${Math.round(f * 100)}%`); });
+  if (seq !== loadSeq) return;
+  data.lineup = buildLineup(data.channels);
+  if (!data.lineup[S.type].length) setTypeButtons(S.type === 'tv' ? 'radio' : 'tv');
+  const firstLoad = !S.data;
+  S.data = data; S.source = source; S.loadedAt = Date.now();
+  $('refreshBtn').disabled = false;
+  setProgress();
+  $('cover').hidden = true;
+  if (firstLoad) S.anchor = Date.now();
+  showStatus();
+  refresh(!firstLoad);
+}
+
+function loadFailed(errors, seq){
+  if (seq !== loadSeq) return;
+  $('refreshBtn').disabled = false;
+  setProgress();
+  if (S.data) {
+    showStatus();
+    showNotice(`New listings could not be loaded, so you are still seeing the ones from ${hm(S.loadedAt)}. ${errors.join('; ')}`,
+      [['Try again', loadFromNetwork], ['Upload XML file', pickFile]]);
+  } else {
+    $('status').textContent = 'No listings loaded';
+    showCover('error', errors);
+  }
+}
+
+/* ---------- messages ---------- */
+function showStatus(){
+  const l = S.data.lineup;
+  $('status').textContent = `${l.tv.length} TV and ${l.radio.length} radio channels, loaded ${hm(S.loadedAt)} from ${S.source}`;
+}
+
+function showNotice(message, actions = []){
+  const n = $('notice');
+  n.replaceChildren(el('span', null, message), ...actions.map(([t, f]) => button(t, f)), button('Dismiss', () => { n.hidden = true; }));
+  n.hidden = false;
+}
+
+function showCover(kind, errors){
+  const cover = $('cover'), card = el('div', 'card');
+  cover.className = '';
+  if (kind === 'loading') {
+    const msg = el('p', null, 'Connecting…'); msg.id = 'loadMsg';
+    card.append(el('h2', null, 'Loading TV listings'), msg,
+      el('p', null, 'The feed is about 20 MB, so a slow connection may take a little while.'));
+    const a = el('div', 'actions'); a.append(button('Upload XML file instead', pickFile)); card.append(a);
+  } else if (kind === 'error') {
+    card.setAttribute('role', 'alert');
+    const list = el('ul'); list.append(...errors.map(e => el('li', null, e)));
+    const link = el('a', null, 'Open the feed'); link.href = FEED_URL; link.target = '_blank'; link.rel = 'noopener';
+    const p = el('p'); p.append(link, ', save it as epg.xml, then upload it here or drag it onto this window.');
+    const a = el('div', 'actions');
+    a.append(button('Try again', loadFromNetwork), button('Upload XML file', pickFile), button('Set a CORS proxy', openSettings));
+    card.append(el('h2', null, 'The TV listings could not be loaded'), el('p', null, blockedByViewer
+      ? 'The app showing this file blocks downloads. Save the file, then open it in a web browser such as Chrome, Safari or Firefox.'
+      : 'Check your internet connection, then try again. If you opened this inside another app or a file preview, open it in a web browser instead.'), list, p, a);
+  } else {
+    cover.className = 'soft';
+    card.append(el('h2', null, 'Nothing to show'), el('p', null, errors));
+    const a = el('div', 'actions'); a.append(button('Clear search', clearFilters)); card.append(a);
+  }
+  cover.replaceChildren(card);
+  cover.hidden = false;
+}
+
+/* ---------- layout ---------- */
+function measure(){
+  const css = getComputedStyle(document.documentElement);
+  S.side = parseFloat(css.getPropertyValue('--side'));
+  S.rowH = parseFloat(css.getPropertyValue('--row'));
+  S.ppm = innerWidth <= 700 ? 4 : innerWidth <= 1100 ? 5 : 6;
+}
+
+function setWindow(){
+  if (S.day === S.today) {
+    S.start = Math.floor(S.anchor / MIN) * MIN - LEAD;
+    S.end = S.start + LEAD + AHEAD + REANCHOR;
+  } else {
+    S.start = S.day;
+    S.end = addDays(S.day, 1);
+  }
+}
+
+const xOf = t => (t - S.start) / MIN * S.ppm;
+
+// First index whose programme ends after time t.
+function firstAfter(progs, t){
+  let lo = 0, hi = progs.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (progs[mid].e <= t) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+function inWindow(ch, from, to){
+  const out = [];
+  for (let i = firstAfter(ch.progs, from); i < ch.progs.length && ch.progs[i].s < to; i++) out.push(ch.progs[i]);
+  return out;
+}
+
+const matches = p => (p.hay === undefined ? (p.hay = norm(`${p.title}\n${p.sub || ''}\n${p.desc || ''}`)) : p.hay).includes(S.q);
+// Past programmes never count as search results.
+const searchFrom = () => Math.max(S.start, S.day === S.today ? Date.now() : S.start);
+
+function computeVisible(){
+  const list = S.data.lineup[S.type];
+  const ordered = [...list.filter(c => S.pins.has(c.id)), ...list.filter(c => !S.pins.has(c.id))];
+  S.matches = []; S.matchIdx = -1;
+  if (!S.q) { S.visible = ordered; return; }
+  const from = searchFrom();
+  S.visible = [];
+  for (const ch of ordered) {
+    const found = inWindow(ch, from, S.end).filter(matches);
+    if (found.length || ch.nname.includes(S.q)) {
+      for (const p of found) S.matches.push({ p, row: S.visible.length });
+      S.visible.push(ch);
+    }
+  }
+  S.matches.sort((a, b) => a.p.s - b.p.s || a.row - b.row);
+}
+
+/* Rebuild the frame (header, sizes, row list). Programme blocks are added by render(). */
+function refresh(keepScroll){
+  if (!S.data) return;
+  const top = grid.scrollTop, left = grid.scrollLeft;
+  measure(); setWindow(); computeVisible();
+  const width = S.side + xOf(S.end);
+  canvas.style.width = `${width}px`;
+  bodyEl.style.height = `${S.visible.length * S.rowH}px`;
+  for (const r of S.rows.values()) r.el.remove();
+  S.rows.clear();
+  drawDates(); drawHeader(); drawNow(); drawResults(); drawDayNotice();
+  grid.scrollTop = keepScroll ? top : 0;
+  grid.scrollLeft = keepScroll ? left : 0;
+
+  const cover = $('cover');
+  if (!S.visible.length) {
+    showCover('empty', S.q ? `No ${S.type === 'tv' ? 'TV' : 'radio'} channel or programme matches “${$('search').value.trim()}” in this view.` : 'There are no channels of this type in the loaded data.');
+  } else cover.hidden = true;
+  render();
+}
+
+function drawHeader(){
+  const f = document.createDocumentFragment();
+  let t = S.start - (new Date(S.start).getMinutes() % 30) * MIN;
+  if (t < S.start) t += 30 * MIN;
+  for (; t < S.end; t += 30 * MIN) {
+    const d = new Date(t), hour = d.getMinutes() === 0;
+    const midnight = hour && d.getHours() === 0;
+    const tk = el('div', hour ? 'tick hour' : 'tick', midnight ? `${hm(t)} ${fmtDay.format(t).split(',')[0]}` : hm(t));
+    tk.style.left = `${xOf(t)}px`;
+    tk.dataset.t = t;
+    f.append(tk);
+  }
+  const badge = el('div'); badge.id = 'nowBadge';
+  f.append(badge);
+  ticksEl.replaceChildren(f);
+
+  const zone = new Intl.DateTimeFormat('en-GB', { timeZoneName: 'short' }).formatToParts(S.start).find(p => p.type === 'timeZoneName');
+  $('corner').replaceChildren(el('b', null, S.day === S.today ? 'Next 12 hours' : fmtDay.format(S.day)),
+                              el('span', null, `Times in ${zone ? zone.value : 'local time'}`));
+}
+
+function drawNow(){
+  const now = Date.now(), badge = $('nowBadge');
+  const show = now >= S.start && now < S.end;
+  nowLine.hidden = !show;
+  if (badge) badge.hidden = !show;
+  if (!show) return;
+  const x = xOf(now);
+  nowLine.style.left = `${S.side + x}px`;
+  badge.style.left = `${x}px`;
+  badge.textContent = `NOW ${hm(now)}`;
+}
+
+function drawDates(){
+  const nav = $('dates'), f = document.createDocumentFragment();
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(S.today, i);
+    const b = button(i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmtDay.format(day).replace(',', ''), () => selectDay(day));
+    b.setAttribute('aria-current', day === S.day);
+    b.dataset.day = day;
+    f.append(b);
+  }
+  nav.replaceChildren(f);
+}
+
+function drawDayNotice(){
+  const d = S.data;
+  const hasAny = d.channels.some(c => { const i = firstAfter(c.progs, S.start); return i < c.progs.length && c.progs[i].s < S.end; });
+  const notice = $('notice');
+  if (!hasAny) {
+    showNotice(`The loaded data has no listings for ${S.day === S.today ? 'the next 12 hours' : fmtLong.format(S.day)}. It covers ${fmtDay.format(d.first)} to ${fmtDay.format(d.last)}.`,
+      [['Download latest', loadFromNetwork]]);
+    notice.dataset.auto = '1';
+  } else if (d.truncated) {
+    showNotice('The file appears to be cut off, so some listings may be missing.', [['Download again', loadFromNetwork]]);
+    notice.dataset.auto = '1';
+    d.truncated = false;
+  } else if (notice.dataset.auto) {
+    notice.hidden = true;
+    delete notice.dataset.auto;
+  }
+}
+
+/* ---------- virtualised rendering: only rows and hours near the viewport exist ---------- */
+function render(){
+  if (!S.data || !S.visible.length) return;
+  const first = Math.max(0, Math.floor(grid.scrollTop / S.rowH) - 3);
+  const last = Math.min(S.visible.length - 1, Math.ceil((grid.scrollTop + grid.clientHeight) / S.rowH) + 3);
+  const viewMs = grid.scrollLeft / S.ppm * MIN;
+  const spanMs = grid.clientWidth / S.ppm * MIN;
+  const from = Math.max(S.start, S.start + (Math.floor(viewMs / CHUNK) - 1) * CHUNK);
+  const to = Math.min(S.end, S.start + (Math.ceil((viewMs + spanMs) / CHUNK) + 1) * CHUNK);
+  const key = `${from}:${to}`;
+
+  for (const [i, row] of S.rows) if (i < first || i > last) { row.el.remove(); S.rows.delete(i); }
+  const added = document.createDocumentFragment();
+  for (let i = first; i <= last; i++) {
+    let row = S.rows.get(i);
+    if (!row) { row = makeRow(S.visible[i], i); S.rows.set(i, row); added.append(row.el); }
+    if (row.key !== key) { fillRow(row, from, to); row.key = key; }
+  }
+  bodyEl.append(added);
+}
+
+function logoFor(ch){
+  const box = el('div', 'logo');
+  const initials = ch.name.replace(/\bHD\b/g, '').split(/[\s\-_:!&.]+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase() || 'TV';
+  if (!ch.icon || ch.badIcon) { box.textContent = initials; return box; }
+  const img = el('img');
+  img.alt = ''; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
+  img.onerror = () => { ch.badIcon = true; box.textContent = initials; };
+  img.src = ch.icon;
+  box.append(img);
+  return box;
+}
+
+function makeRow(ch, i){
+  const row = el('div', 'row');
+  row.style.top = `${i * S.rowH}px`;
+  const cell = el('div', 'chan');
+  cell.title = ch.name;
+  const pinned = S.pins.has(ch.id);
+  const pin = button(pinned ? '★' : '☆', () => togglePin(ch.id));
+  pin.className = 'pinbtn';
+  pin.setAttribute('aria-pressed', pinned);
+  pin.setAttribute('aria-label', `${pinned ? 'Unpin' : 'Pin'} ${ch.name}`);
+  pin.title = pinned ? 'Unpin channel' : 'Pin channel to the top';
+  cell.append(pin, el('span', 'num', ch.num || ''), logoFor(ch), el('div', 'cname', ch.name));
+  const track = el('div', 'track');
+  row.append(cell, track);
+  return { el: row, track, ch, key: '', blocks: new Map() };
+}
+
+function fillRow(row, from, to){
+  const wanted = new Map();
+  let cursor = from;
+  const gap = (a, b) => { if (b - a >= MIN) wanted.set(`g${a}:${b}`, () => gapBlock(a, b)); };
+  for (const p of inWindow(row.ch, from, to)) {
+    gap(cursor, p.s);
+    wanted.set(`p${p.s}`, () => progBlock(row.ch, p));
+    cursor = p.e;
+  }
+  gap(cursor, to);
+  for (const [k, node] of row.blocks) if (!wanted.has(k)) { node.remove(); row.blocks.delete(k); }
+  const f = document.createDocumentFragment();
+  for (const [k, make] of wanted) if (!row.blocks.has(k)) { const node = make(); row.blocks.set(k, node); f.append(node); }
+  row.track.append(f);
+}
+
+function place(node, s, e){
+  const left = xOf(Math.max(s, S.start)), width = xOf(Math.min(e, S.end)) - left;
+  node.style.left = `${left + 1}px`;
+  node.style.width = `${Math.max(1, width - 2)}px`;
+  if (width < 22) node.classList.add('micro'); else if (width < 60) node.classList.add('tiny');
+}
+
+function gapBlock(a, b){
+  const g = el('div', 'gap'), inner = el('div', 'in');
+  inner.append(el('div', 't', 'No listing'));
+  g.append(inner);
+  place(g, a, b);
+  return g;
+}
+
+function progBlock(ch, p){
+  const b = el('div', 'prog'), inner = el('div', 'in');
+  const times = `${hm(p.s)}–${hm(p.end)}`;
+  inner.append(el('div', 't', p.title), el('div', 'm', times));
+  b.append(inner);
+  b.tabIndex = 0;
+  b.setAttribute('role', 'button');
+  b.setAttribute('aria-label', `${p.title}, ${ch.name}, ${times}`);
+  b.title = `${p.title}\n${times}`;
+  b._p = p; b._c = ch;
+  place(b, p.s, p.e);
+  markState(b, Date.now());
+  if (S.q) {
+    if (p.e > searchFrom() && matches(p)) b.classList.add('hit');
+    else if (!ch.nname.includes(S.q)) b.classList.add('dim');
+  }
+  return b;
+}
+
+function markState(b, now){
+  const p = b._p;
+  b.classList.toggle('on', p.s <= now && now < p.e);
+  b.classList.toggle('past', p.e <= now);
+}
+
+/* ---------- search results bar ---------- */
+function drawResults(){
+  const bar = $('results');
+  if (!S.q) { bar.hidden = true; return; }
+  const scope = S.day === S.today ? 'in the next 12 hours' : `on ${fmtDay.format(S.day).replace(',', '')}`;
+  const parts = [el('span', null, `${plural(S.matches.length, 'programme')} ${S.matches.length === 1 ? 'matches' : 'match'} ${scope}`)];
+  if (S.matches.length) parts.push(button('Jump to next match', nextMatch));
+
+  const counts = new Array(7).fill(0);
+  const edges = Array.from({ length: 8 }, (_, i) => addDays(S.today, i));
+  const now = Date.now();
+  for (const ch of S.data.lineup[S.type]) {
+    for (let i = firstAfter(ch.progs, now); i < ch.progs.length && ch.progs[i].s < edges[7]; i++) {
+      const p = ch.progs[i];
+      if (!matches(p)) continue;
+      for (let d = 0; d < 7; d++) if (p.s < edges[d + 1] && p.e > edges[d]) counts[d]++;
+    }
+  }
+  const others = counts.map((n, i) => [n, i]).filter(([n, i]) => n && edges[i] !== S.day);
+  if (others.length) {
+    parts.push(el('span', null, 'Other days:'));
+    for (const [n, i] of others) {
+      const name = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmtDay.format(edges[i]).split(/[ ,]/)[0];
+      parts.push(button(`${name} (${n})`, () => selectDay(edges[i])));
+    }
+  }
+  bar.replaceChildren(...parts);
+  bar.hidden = false;
+}
+
+function nextMatch(){
+  if (!S.matches.length) return;
+  S.matchIdx = (S.matchIdx + 1) % S.matches.length;
+  const { p, row } = S.matches[S.matchIdx];
+  grid.scrollTop = Math.max(0, row * S.rowH - S.rowH);
+  grid.scrollLeft = Math.max(0, xOf(p.s) - 20);
+  render();
+  const r = S.rows.get(row), node = r && r.blocks.get(`p${p.s}`);
+  if (node) node.focus({ preventScroll: true });
+}
+
+/* ---------- programme details ---------- */
+function openDetail(ch, p){
+  const d = $('detail'), wrap = el('div', 'dwrap');
+  const head = el('div', 'dhead'), title = el('h2', null, p.title);
+  title.id = 'dTitle';
+  const close = button('×', () => d.close());
+  close.className = 'close'; close.setAttribute('aria-label', 'Close');
+  head.append(title, close);
+  wrap.append(head);
+  if (p.sub) wrap.append(el('div', null, p.sub));
+  const mins = Math.round((p.end - p.s) / MIN);
+  const length = mins >= 60 ? `${Math.floor(mins / 60)} hr${mins % 60 ? ` ${mins % 60} min` : ''}` : `${mins} min`;
+  wrap.append(el('div', 'when', `${ch.name}, ${fmtLong.format(p.s)}, ${hm(p.s)} to ${hm(p.end)} (${length}${p.guessed ? ', end time estimated' : ''})`));
+  const now = Date.now();
+  if (p.s <= now && now < p.end) {
+    const bar = el('div', 'bar'), fill = el('i');
+    fill.style.width = `${(now - p.s) / (p.end - p.s) * 100}%`;
+    bar.title = `On now, ${Math.round((p.end - now) / MIN)} minutes left`;
+    bar.append(fill); wrap.append(bar);
+  }
+  wrap.append(el('p', 'desc', p.desc || 'No description has been provided for this programme.'));
+  const dl = el('dl');
+  const rows = [['Channel', ch.name], ['Category', p.cat || 'Not listed'], ['Episode', p.ep], ['Rating', p.rating], ['Star rating', p.stars], ['Year', p.year], ['Premiere', p.premiere && 'Yes']];
+  for (const [k, v] of rows) if (v) dl.append(el('dt', null, k), el('dd', null, v));
+  wrap.append(dl);
+  d.replaceChildren();
+  if (p.art) {
+    const img = el('img', 'art');
+    img.alt = ''; img.referrerPolicy = 'no-referrer';
+    img.onerror = () => img.remove();
+    img.src = p.art;
+    d.append(img);
+  }
+  d.append(wrap);
+  d.showModal();
+  d.scrollTop = 0;
+  close.focus({ preventScroll: true });
+}
+
+/* ---------- actions ---------- */
+function selectDay(day){
+  S.day = day;
+  if (day === S.today) S.anchor = Date.now();
+  if (!S.data) { drawDates(); return; }
+  const top = grid.scrollTop;
+  refresh(false);
+  grid.scrollTop = top;
+  render();
+}
+function goNow(){ rollDate(); selectDay(S.today); }
+function togglePin(id){
+  S.pins.has(id) ? S.pins.delete(id) : S.pins.add(id);
+  writeStore('epg.pins', [...S.pins]);
+  refresh(true);
+}
+function clearFilters(){
+  $('search').value = ''; S.q = ''; refresh(false);
+}
+function setTypeButtons(type){
+  S.type = type;
+  document.querySelectorAll('[data-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.type === type));
+}
+function setType(type){ setTypeButtons(type); refresh(false); }
+function pickFile(){ $('file').click(); }
+function openSettings(){
+  $('proxy').value = readStore('epg.proxy', '') || '';
+  const d = S.data;
+  $('sInfo').textContent = d
+    ? `${plural(d.channels.length, 'channel')} and ${plural(d.count, 'programme')} from ${S.source}, covering ${fmtDay.format(d.first)} to ${fmtDay.format(d.last)}.${d.skipped ? ` Unreadable entries skipped: ${d.skipped}.` : ''}`
+    : 'No listings are loaded yet.';
+  $('settings').showModal();
+}
+
+/* ---------- clock ---------- */
+function rollDate(){
+  const today = dayStart(Date.now());
+  if (today === S.today) return false;
+  if (S.day === S.today || S.day < today) { S.day = today; S.anchor = Date.now(); }
+  S.today = today;
+  return true;
+}
+
+function onMinute(){
+  const now = Date.now();
+  if (rollDate()) { if (S.data) refresh(false); else drawDates(); return; }
+  if (!S.data) return;
+  if (S.day === S.today && now - S.anchor >= REANCHOR) {
+    // Roll the 12-hour window forward; if the viewer has scrolled ahead, keep the same time under their eyes.
+    const oldStart = S.start, left = grid.scrollLeft, top = grid.scrollTop;
+    S.anchor = now;
+    refresh(false);
+    grid.scrollTop = top;
+    grid.scrollLeft = left > 0 ? Math.max(0, left - (S.start - oldStart) / MIN * S.ppm) : 0;
+    render();
+    return;
+  }
+  drawNow();
+  bodyEl.querySelectorAll('.prog').forEach(b => markState(b, now));
+}
+
+function scheduleClock(){
+  setTimeout(() => { onMinute(); scheduleClock(); }, MIN - (Date.now() % MIN) + 50);
+}
+
+/* ---------- events ---------- */
+let frame = 0;
+grid.addEventListener('scroll', () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); }, { passive: true });
+bodyEl.addEventListener('click', e => { const b = e.target.closest('.prog'); if (b) openDetail(b._c, b._p); });
+bodyEl.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('prog')) { e.preventDefault(); openDetail(e.target._c, e.target._p); }
+});
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => {
+  if (e.target === d || e.target.closest('[data-close]')) d.close();   // backdrop or close button
+}));
+document.querySelectorAll('[data-type]').forEach(b => b.onclick = () => setType(b.dataset.type));
+let searchTimer;
+$('search').addEventListener('input', e => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { S.q = norm(e.target.value.trim()); refresh(false); }, 200);
+});
+$('nowBtn').onclick = goNow;
+$('refreshBtn').onclick = loadFromNetwork;
+$('dataBtn').onclick = openSettings;
+$('uploadBtn').onclick = pickFile;
+$('file').onchange = e => { loadFromFile(e.target.files[0]); e.target.value = ''; };
+$('saveProxy').onclick = () => { writeStore('epg.proxy', $('proxy').value.trim()); $('settings').close(); loadFromNetwork(); };
+$('rawLink').href = FEED_URL;
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); loadFromFile(e.dataTransfer.files[0]); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) onMinute(); });
+let resizeTimer;
+addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (!S.data) return;
+    const ppm = S.ppm, side = S.side, rowH = S.rowH;
+    measure();
+    if (S.ppm === ppm && S.side === side && S.rowH === rowH) { render(); return; }
+    const t = grid.scrollLeft / ppm, row = grid.scrollTop / rowH;
+    refresh(false);
+    grid.scrollLeft = t * S.ppm; grid.scrollTop = row * S.rowH;
+    render();
+  }, 120);
+});
+
+drawDates();
+scheduleClock();
+loadFromNetwork();
+</script>
+</body>
+</html>
