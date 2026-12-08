@@ -89,6 +89,18 @@ main{position:relative;flex:1;min-height:0}
 .tiny .m{display:none}
 .micro .in{display:none}
 
+#list{position:absolute;inset:0;z-index:40;background:var(--bg);overflow:auto;overscroll-behavior:contain;padding:0 12px 24px}
+.lwrap{max-width:820px;margin:0 auto}
+#list h2{font-size:13px;margin:0;padding:14px 0 6px;color:var(--muted);position:sticky;top:0;background:var(--bg);z-index:1}
+#list h3{font-size:16px;margin:22px 0 0}
+.item{display:flex;gap:12px;width:100%;text-align:left;white-space:normal;align-items:baseline;margin-bottom:4px;padding:9px 12px}
+.item time{flex:none;width:44px;color:var(--muted);font-variant-numeric:tabular-nums}
+.item div{min-width:0}
+.item b{display:block;font-weight:600}
+.item small{color:var(--muted);font-size:12px}
+.item em{font-style:normal;color:var(--live);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding-top:12px}
+.empty{color:var(--muted);padding:24px 0 8px}
 #cover{position:absolute;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
 #cover.soft{top:var(--head);background:rgba(15,16,19,.94)}
 .card{max-width:520px;width:100%;margin:auto}
@@ -143,7 +155,7 @@ body.drag main{outline:3px dashed var(--live);outline-offset:-6px}
 <header>
   <h1>TV Guide</h1>
   <div id="status" role="status" aria-live="polite">Starting…</div>
-  <input id="search" type="search" placeholder="Search programmes or channels" aria-label="Search programmes or channels" autocomplete="off">
+  <input id="search" type="search" placeholder="Search all upcoming programmes" aria-label="Search programmes or channels" autocomplete="off">
   <div class="seg" role="group" aria-label="Channel type">
     <button data-type="tv" aria-pressed="true">TV</button>
     <button data-type="radio" aria-pressed="false">Radio</button>
@@ -167,6 +179,7 @@ body.drag main{outline:3px dashed var(--live);outline-offset:-6px}
       <div id="body"><div id="nowLine" hidden></div></div>
     </div>
   </div>
+  <div id="list" hidden></div>
   <div id="cover"></div>
 </main>
 
@@ -200,6 +213,8 @@ const REANCHOR = 15 * MIN;     // today's view rolls forward in steps of this
 const CHUNK = 2 * HOUR;        // horizontal rendering step
 const STALL_MS = 25000;        // give up if a download sends nothing for this long
 const MAX_CHANNELS = 50;
+const SEARCH_DAYS = 10;        // search and date tabs reach this far, if the data does
+const LIST_STEP = 150;         // search results added per "Show more"
 
 /* Channel order: Freeview numbers for England (London region), as listed in December 2026.
    The feed carries no channel numbers, so this table maps a number to the feed's channel ID.
@@ -226,6 +241,7 @@ const S = {
   day: dayStart(Date.now()), today: dayStart(Date.now()), anchor: Date.now(),
   start: 0, end: 0, ppm: 6, rowH: 64, side: 208,
   type: 'tv', q: '', visible: [], matches: [], matchIdx: -1,
+  mode: 'list', reach: 0, shown: LIST_STEP,
   rows: new Map(), pins: new Set(readStore('epg.pins', []))
 };
 let loadSeq = 0, loadAbort = null, blockedByViewer = false;
@@ -642,7 +658,7 @@ function measure(){
 function setWindow(){
   if (S.day === S.today) {
     S.start = Math.floor(S.anchor / MIN) * MIN - LEAD;
-    S.end = S.start + LEAD + AHEAD + REANCHOR;
+    S.end = Math.max(S.start + LEAD + AHEAD + REANCHOR, S.reach);
   } else {
     S.start = S.day;
     S.end = addDays(S.day, 1);
@@ -698,7 +714,9 @@ function refresh(keepScroll){
   grid.scrollTop = keepScroll ? top : 0;
   grid.scrollLeft = keepScroll ? left : 0;
 
-  const cover = $('cover');
+  const cover = $('cover'), list = $('list');
+  list.hidden = !listing();
+  if (listing()) { cover.hidden = true; drawList(); return; }
   if (!S.visible.length) {
     showCover('empty', S.q ? `No ${S.type === 'tv' ? 'TV' : 'radio'} channel or programme matches “${$('search').value.trim()}” in this view.` : 'There are no channels of this type in the loaded data.');
   } else cover.hidden = true;
@@ -738,11 +756,21 @@ function drawNow(){
   badge.textContent = `NOW ${hm(now)}`;
 }
 
+// Seven tabs, or more (up to 10) when the data has at least half a day of listings that far ahead.
+function dayCount(){
+  let n = 7;
+  if (S.data) {
+    const latest = Math.max(...S.data.lineup[S.type].map(c => c.progs.length ? c.progs[c.progs.length - 1].s : 0));
+    while (n < SEARCH_DAYS && latest >= addDays(S.today, n) + 12 * HOUR) n++;
+  }
+  return n;
+}
+
 function drawDates(){
   const nav = $('dates'), f = document.createDocumentFragment();
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0, n = dayCount(); i < n; i++) {
     const day = addDays(S.today, i);
-    const b = button(i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmtDay.format(day).replace(',', ''), () => selectDay(day));
+    const b = button(i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmtDay.format(day).replace(',', ''), () => { S.mode = 'guide'; selectDay(day); });
     b.setAttribute('aria-current', day === S.day);
     b.dataset.day = day;
     f.append(b);
@@ -818,24 +846,54 @@ function makeRow(ch, i){
   return { el: row, track, ch, key: '', blocks: new Map() };
 }
 
-function fillRow(row, from, to){
-  const wanted = new Map();
-  let cursor = from;
-  const gap = (a, b) => { if (b - a >= MIN) wanted.set(`g${a}:${b}`, () => gapBlock(a, b)); };
-  for (const p of inWindow(row.ch, from, to)) {
-    gap(cursor, p.s);
-    wanted.set(`p${p.s}`, () => progBlock(row.ch, p));
-    cursor = p.e;
+const onNow = (ch, now) => { const p = ch.progs[firstAfter(ch.progs, now)]; return p && p.s <= now ? p : null; };
+const spanOf = p => [xOf(Math.max(p.s, S.start)), xOf(Math.min(p.e, S.end))];
+
+/* In today's view the programme on now gets a minimum width, however little of it is left.
+   The programmes after it are nudged right until a longer one absorbs the difference,
+   so the time ruler lines up again further along. */
+function widened(ch){
+  const out = new Map(), now = Date.now();
+  const cur = S.day === S.today && onNow(ch, now);
+  if (!cur) return out;
+  const minNow = innerWidth <= 700 ? 200 : innerWidth <= 1100 ? 260 : 300;
+  const minNext = innerWidth <= 700 ? 90 : 120;
+  let i = ch.progs.indexOf(cur);
+  let [left, right] = spanOf(cur);
+  let edge = Math.max(right, left + minNow);
+  out.set(cur, [left, edge]);
+  while (++i < ch.progs.length && ch.progs[i].s < S.end) {
+    [left, right] = spanOf(ch.progs[i]);
+    if (left >= edge) break;
+    const width = Math.min(minNext, right - left);
+    const start = edge;
+    edge = Math.max(right, start + width);
+    out.set(ch.progs[i], [start, edge]);
   }
-  gap(cursor, to);
+  return out;
+}
+
+function fillRow(row, from, to){
+  const wanted = new Map(), wide = widened(row.ch);
+  const cur = onNow(row.ch, Date.now());
+  row.nowStart = cur ? cur.s : 0;
+  let cursor = xOf(from);
+  const gap = (a, b) => { if (b - a >= S.ppm) wanted.set(`g${a}:${b}`, () => gapBlock(a, b)); };
+  for (const p of inWindow(row.ch, from, to)) {
+    const [left, right] = wide.get(p) || spanOf(p);
+    gap(cursor, left);
+    wanted.set(`p${p.s}`, () => progBlock(row.ch, p, left, right));
+    cursor = right;
+  }
+  gap(cursor, xOf(to));
   for (const [k, node] of row.blocks) if (!wanted.has(k)) { node.remove(); row.blocks.delete(k); }
   const f = document.createDocumentFragment();
   for (const [k, make] of wanted) if (!row.blocks.has(k)) { const node = make(); row.blocks.set(k, node); f.append(node); }
   row.track.append(f);
 }
 
-function place(node, s, e){
-  const left = xOf(Math.max(s, S.start)), width = xOf(Math.min(e, S.end)) - left;
+function place(node, left, right){
+  const width = right - left;
   node.style.left = `${left + 1}px`;
   node.style.width = `${Math.max(1, width - 2)}px`;
   if (width < 22) node.classList.add('micro'); else if (width < 60) node.classList.add('tiny');
@@ -849,7 +907,7 @@ function gapBlock(a, b){
   return g;
 }
 
-function progBlock(ch, p){
+function progBlock(ch, p, left, right){
   const b = el('div', 'prog'), inner = el('div', 'in');
   const times = `${hm(p.s)}–${hm(p.end)}`;
   inner.append(el('div', 't', p.title), el('div', 'm', times));
@@ -859,7 +917,7 @@ function progBlock(ch, p){
   b.setAttribute('aria-label', `${p.title}, ${ch.name}, ${times}`);
   b.title = `${p.title}\n${times}`;
   b._p = p; b._c = ch;
-  place(b, p.s, p.e);
+  place(b, left, right);
   markState(b, Date.now());
   if (S.q) {
     if (p.e > searchFrom() && matches(p)) b.classList.add('hit');
@@ -874,34 +932,118 @@ function markState(b, now){
   b.classList.toggle('past', p.e <= now);
 }
 
-/* ---------- search results bar ---------- */
+/* ---------- search ---------- */
+const listing = () => Boolean(S.q) && S.mode === 'list';
+const dayName = t => {
+  const d = dayStart(t);
+  return d <= S.today ? 'Today' : d === addDays(S.today, 1) ? 'Tomorrow' : fmtLong.format(d);
+};
+
+// The last day with a real schedule (the data usually spills a little past midnight).
+const lastDay = () => {
+  const latest = Math.max(...S.data.lineup[S.type].map(c => c.progs.length ? c.progs[c.progs.length - 1].s : 0));
+  return Math.min(dayStart(latest - 12 * HOUR), addDays(S.today, SEARCH_DAYS));
+};
+
+// Every showing that has not finished, within the search horizon, split by where the words were found.
+function findAll(type){
+  const now = Date.now(), until = addDays(S.today, SEARCH_DAYS + 1);
+  const titles = [], mentions = [];
+  for (const ch of S.data.lineup[type]) {
+    for (let i = firstAfter(ch.progs, now); i < ch.progs.length && ch.progs[i].s < until; i++) {
+      const p = ch.progs[i];
+      if (!matches(p)) continue;
+      (norm(`${p.title} ${p.sub || ''}`).includes(S.q) ? titles : mentions).push({ ch, p });
+    }
+  }
+  const byTime = (a, b) => a.p.s - b.p.s || a.ch.num - b.ch.num;
+  return { titles: titles.sort(byTime), mentions: mentions.sort(byTime) };
+}
+
+function resultItem({ ch, p }){
+  const b = button('', () => openDetail(ch, p));
+  b.className = 'item';
+  const text = el('div'), meta = el('small');
+  if (p.s <= Date.now()) meta.append(el('em', null, 'On now  '));
+  meta.append([ch.name, p.ep].filter(Boolean).join(', '));
+  text.append(el('b', null, p.title), meta);
+  b.append(el('time', null, hm(p.s)), text);
+  return b;
+}
+
+function drawList(){
+  const list = $('list'), top = list.scrollTop, wrap = el('div', 'lwrap');
+  const { titles, mentions } = findAll(S.type);
+  const channels = S.data.lineup[S.type].filter(c => c.nname.includes(S.q));
+  if (channels.length) {
+    const chips = el('div', 'chips');
+    chips.append(...channels.slice(0, 8).map(c => button(`${c.name} in the guide`, () => { S.mode = 'guide'; refresh(false); })));
+    wrap.append(chips);
+  }
+  let room = S.shown;
+  const section = (items, heading) => {
+    if (!items.length || room <= 0) return;
+    if (heading) wrap.append(el('h3', null, heading));
+    let day = '';
+    for (const item of items.slice(0, room)) {
+      const name = dayName(item.p.s);
+      if (name !== day) wrap.append(el('h2', null, day = name));
+      wrap.append(resultItem(item));
+    }
+    room -= items.length;
+  };
+  section(titles);
+  section(mentions, 'Mentioned in descriptions');
+  if (titles.length + mentions.length > S.shown) {
+    wrap.append(button('Show more', () => { S.shown += LIST_STEP; drawList(); }));
+  }
+  if (!titles.length && !mentions.length) {
+    wrap.append(el('p', 'empty', `No upcoming ${S.type === 'tv' ? 'TV' : 'radio'} programme matches “${$('search').value.trim()}”. The listings run to ${fmtLong.format(lastDay())}.`));
+    const other = S.type === 'tv' ? 'radio' : 'tv';
+    const found = findAll(other), n = found.titles.length + found.mentions.length;
+    if (n) wrap.append(button(`See ${n} on ${other === 'tv' ? 'TV' : 'radio'}`, () => setType(other)));
+  }
+  list.replaceChildren(wrap);
+  list.scrollTop = top;
+}
+
 function drawResults(){
   const bar = $('results');
   if (!S.q) { bar.hidden = true; return; }
-  const scope = S.day === S.today ? 'in the next 12 hours' : `on ${fmtDay.format(S.day).replace(',', '')}`;
-  const parts = [el('span', null, `${plural(S.matches.length, 'programme')} ${S.matches.length === 1 ? 'matches' : 'match'} ${scope}`)];
-  if (S.matches.length) parts.push(button('Jump to next match', nextMatch));
-
-  const counts = new Array(7).fill(0);
-  const edges = Array.from({ length: 8 }, (_, i) => addDays(S.today, i));
-  const now = Date.now();
-  for (const ch of S.data.lineup[S.type]) {
-    for (let i = firstAfter(ch.progs, now); i < ch.progs.length && ch.progs[i].s < edges[7]; i++) {
-      const p = ch.progs[i];
-      if (!matches(p)) continue;
-      for (let d = 0; d < 7; d++) if (p.s < edges[d + 1] && p.e > edges[d]) counts[d]++;
-    }
-  }
-  const others = counts.map((n, i) => [n, i]).filter(([n, i]) => n && edges[i] !== S.day);
-  if (others.length) {
-    parts.push(el('span', null, 'Other days:'));
-    for (const [n, i] of others) {
-      const name = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmtDay.format(edges[i]).split(/[ ,]/)[0];
-      parts.push(button(`${name} (${n})`, () => selectDay(edges[i])));
-    }
+  let parts;
+  if (listing()) {
+    const { titles, mentions } = findAll(S.type);
+    parts = [el('span', null, `${plural(titles.length + mentions.length, 'showing')} up to ${fmtDay.format(lastDay()).replace(',', '')}`),
+             button('Show in guide', () => { S.mode = 'guide'; refresh(false); })];
+  } else {
+    const scope = S.day === S.today ? 'in this view' : `on ${fmtDay.format(S.day).replace(',', '')}`;
+    parts = [el('span', null, `${plural(S.matches.length, 'match').replace('matchs', 'matches')} ${scope}`),
+             button('All days', () => { S.mode = 'list'; refresh(false); })];
+    if (S.matches.length) parts.push(button('Jump to next', nextMatch));
   }
   bar.replaceChildren(...parts);
   bar.hidden = false;
+}
+
+// Open the guide at the day, channel and time of one showing.
+function showInGuide(ch, p){
+  $('detail').close();
+  $('search').value = ''; S.q = '';
+  const day = dayStart(p.s);
+  S.day = day <= S.today ? S.today : day;
+  S.anchor = Date.now();
+  S.reach = S.day === S.today ? p.end : 0;
+  refresh(false);
+  const row = S.visible.indexOf(ch);
+  if (row < 0) return;
+  grid.scrollTop = Math.max(0, (row - 1) * S.rowH);
+  const current = p.s <= Date.now();
+  grid.scrollLeft = current ? 0 : Math.max(0, xOf(p.s) - 20);
+  render();
+  const r = S.rows.get(row), node = r && r.blocks.get(`p${p.s}`);
+  if (!node) return;
+  if (!current) grid.scrollLeft = Math.max(0, node.offsetLeft - 20);
+  node.focus({ preventScroll: true });
 }
 
 function nextMatch(){
@@ -912,7 +1054,7 @@ function nextMatch(){
   grid.scrollLeft = Math.max(0, xOf(p.s) - 20);
   render();
   const r = S.rows.get(row), node = r && r.blocks.get(`p${p.s}`);
-  if (node) node.focus({ preventScroll: true });
+  if (node) { grid.scrollLeft = Math.max(0, node.offsetLeft - 20); node.focus({ preventScroll: true }); }
 }
 
 /* ---------- programme details ---------- */
@@ -940,6 +1082,12 @@ function openDetail(ch, p){
   const rows = [['Channel', ch.name], ['Category', p.cat || 'Not listed'], ['Episode', p.ep], ['Rating', p.rating], ['Star rating', p.stars], ['Year', p.year], ['Premiere', p.premiere && 'Yes']];
   for (const [k, v] of rows) if (v) dl.append(el('dt', null, k), el('dd', null, v));
   wrap.append(dl);
+  if (listing() && p.end > Date.now()) {
+    const actions = el('div', 'actions');
+    actions.style.marginTop = '14px';
+    actions.append(button('Show in guide', () => showInGuide(ch, p)));
+    wrap.append(actions);
+  }
   d.replaceChildren();
   if (p.art) {
     const img = el('img', 'art');
@@ -957,6 +1105,7 @@ function openDetail(ch, p){
 /* ---------- actions ---------- */
 function selectDay(day){
   S.day = day;
+  S.reach = 0;
   if (day === S.today) S.anchor = Date.now();
   if (!S.data) { drawDates(); return; }
   const top = grid.scrollTop;
@@ -964,7 +1113,7 @@ function selectDay(day){
   grid.scrollTop = top;
   render();
 }
-function goNow(){ rollDate(); selectDay(S.today); }
+function goNow(){ rollDate(); $('search').value = ''; S.q = ''; selectDay(S.today); }
 function togglePin(id){
   S.pins.has(id) ? S.pins.delete(id) : S.pins.add(id);
   writeStore('epg.pins', [...S.pins]);
@@ -1012,7 +1161,19 @@ function onMinute(){
     return;
   }
   drawNow();
+  // A new programme has started on some channel: lay that row out again.
+  let moved = false;
+  for (const row of S.rows.values()) {
+    const cur = onNow(row.ch, now);
+    if (row.nowStart === (cur ? cur.s : 0)) continue;
+    row.blocks.forEach(b => b.remove());
+    row.blocks.clear();
+    row.key = '';
+    moved = true;
+  }
+  if (moved) render();
   bodyEl.querySelectorAll('.prog').forEach(b => markState(b, now));
+  if (!$('list').hidden) drawList();
 }
 
 function scheduleClock(){
@@ -1033,7 +1194,7 @@ document.querySelectorAll('[data-type]').forEach(b => b.onclick = () => setType(
 let searchTimer;
 $('search').addEventListener('input', e => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { S.q = norm(e.target.value.trim()); refresh(false); }, 200);
+  searchTimer = setTimeout(() => { S.q = norm(e.target.value.trim()); S.mode = 'list'; S.shown = LIST_STEP; $('list').scrollTop = 0; refresh(false); }, 200);
 });
 $('nowBtn').onclick = goNow;
 $('refreshBtn').onclick = loadFromNetwork;
